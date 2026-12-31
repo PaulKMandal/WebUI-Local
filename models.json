@@ -7,7 +7,7 @@
   "lfm25": {
     "repo": "unsloth/LFM2.5-24B-A2B-GGUF", "dir": "lfm2.5", "gpu_gb": 18,
     "model": ["LFM2.5-24B-A2B-UD-Q4_K_XL.gguf"],
-    "args": ""
+    "args": "-fa on -ub 2048"
   },
   "qwen36": {
     "repo": "ggml-org/Qwen3.6-35B-A3B-GGUF", "dir": "qwen3.6", "gpu_gb": 26, "kv_kb": 21,
