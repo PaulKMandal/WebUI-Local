@@ -58,7 +58,7 @@ tool() { # one-off run of models.py, as the current user
   mkdir -p "$MODELS" "$conf"
   user=; [ "$ENGINE" = podman ] || user="--user $(id -u):$(id -g)"
   # shellcheck disable=SC2086
-  "$ENGINE" run --rm $user --security-opt label=disable -e SCAN="$SCAN" -v "$MODELS:/models" -v "$conf:/config:ro" \
+  "$ENGINE" run --rm --init $user --security-opt label=disable -e SCAN="$SCAN" -v "$MODELS:/models" -v "$conf:/config:ro" \
     "$IMAGE" python3 /app/models.py "$@"
 }
 
