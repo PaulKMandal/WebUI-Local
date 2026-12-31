@@ -13,6 +13,8 @@ RUN apt-get update -qq && apt-get install -qqy --no-install-recommends \
 ARG LLAMA=5f73971935fcf0c8a5fbd422d6423b9213c26948
 ARG JOBS=8
 RUN git init -q /src && cd /src && git fetch -q --depth 1 https://github.com/ggml-org/llama.cpp $LLAMA && git checkout -q FETCH_HEAD
+COPY patches/llama-intel-attention.patch /patches/
+RUN cd /src && git apply /patches/llama-intel-attention.patch
 # One build for every processor: the matching CPU code is picked at run time.
 RUN cmake -S /src -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/opt/llama \
       -DGGML_VULKAN=ON -DGGML_NATIVE=OFF -DGGML_BACKEND_DL=ON -DGGML_CPU_ALL_VARIANTS=ON \

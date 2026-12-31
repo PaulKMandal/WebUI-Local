@@ -105,11 +105,23 @@ def cores():
     return min(len(found) or 4, len(os.sched_getaffinity(0)))
 
 
+def intel():
+    """Whether the graphics are Intel's. Vendor numbers: 0x8086 Intel, 0x1002 AMD, 0x10de NVIDIA."""
+    found = set()
+    for path in glob.glob("/sys/class/drm/card[0-9]*/device/vendor"):
+        with open(path) as f:
+            found.add(f.read().strip())
+    return found == {"0x8086"}
+
+
 def config(out):
     pool, gpu, known = gpu_gb()
     # Smaller steps on Intel graphics: they need less memory and cannot hit the driver's time limit.
     # Flash attention made an Iris Xe read prompts slower (260 instead of 360 tokens a second on an i5-1335U).
     common = ["-ub", env("UB", "2048" if known else "512"), "-fa", "off" if gpu and not known else "on"] + ([] if gpu else ["-t", str(cores())])
+    # Intel's driver silently cancels work that is not finished 20 seconds after it was handed over, and the replies turn to
+    # garbage. With patches/llama-intel-attention.patch, llama.cpp waits after every few pieces of work.
+    waits = ["GGML_VK_DISABLE_ASYNC=1", "GGML_VK_DRAIN_SUBMITS=" + env("DRAIN_SUBMITS", "8")] if gpu and intel() else []
     ctx, models = env("CTX", "32768"), {}
     for name, p in available().items():
         model, draft, mmproj = paths(p)
@@ -123,7 +135,7 @@ def config(out):
         # The settings of the model come after the general ones, and those of the user last: the last one counts.
         cmd += ["--fit", "on", *common, "-c", ctx, *shlex.split(p.get("args", "")), *shlex.split(env("LLAMA_ARGS", ""))]
         models[name] = {"cmd": shlex.join(cmd) + " --host 127.0.0.1 --port ${PORT}",
-                        "ttl": int(env("IDLE_SECONDS", "900")), "capacities": {"gpu_gb": min(need, pool)}}
+                        "ttl": int(env("IDLE_SECONDS", "900")), "capacities": {"gpu_gb": min(need, pool)}, **({"env": waits} if waits else {})}
     with open(out, "w") as f:
         json.dump({"healthCheckTimeout": 600, "startPort": 11001, "captureBuffer": 0, "logToStdout": "proxy",
                    "sendLoadingState": True, "models": models,
