@@ -33,5 +33,6 @@ export CONTEXT_COMPACTION_TOKEN_THRESHOLD=$((CTX * 3 / 4))
 open-webui serve --host 127.0.0.1 --port "$port" > "$data/logs/open-webui.log" 2>&1 &
 for _ in $(seq 120); do curl -fs "http://127.0.0.1:$port/health" > /dev/null && break; sleep 1; done
 curl -fs "http://127.0.0.1:$port/health" > /dev/null || { echo "failed to start, see $data/logs" >&2; exit 1; }
+python3 "$here/server/settings.py" "http://127.0.0.1:$port" "$data/applied.json" || echo "could not pass on changed settings" >&2
 echo "Ready: http://127.0.0.1:$port (Ctrl+C to stop)"
 wait -n

@@ -1,0 +1,2 @@
+/* Firefox has no app mode: hide its tabs, address bar and bookmarks in the window made for this app. */
+#TabsToolbar, #nav-bar, #PersonalToolbar, #sidebar-main, #sidebar-launcher-splitter { visibility: collapse !important; }

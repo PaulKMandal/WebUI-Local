@@ -112,7 +112,8 @@ def config(out):
     ctx, models = env("CTX", "32768"), {}
     for name, p in available().items():
         model, draft, mmproj = paths(p)
-        need = p.get("gpu_gb") or pool
+        # gpu_gb is for 32K tokens of context; kv_kb is what each further token takes.
+        need = round((p.get("gpu_gb") or pool) + max(0, int(ctx) - 32768) * p.get("kv_kb", 64) / 1e6)
         cmd = [env("LLAMA_SERVER", "llama-server"), "--alias", name, "-m", model[0]]
         cmd += ["-md", draft] if draft else []
         cmd += ["--mmproj", mmproj] if mmproj else []

@@ -1,6 +1,6 @@
 {
   "qwen36-iq4": {
-    "repo": "unsloth/Qwen3.6-35B-A3B-MTP-GGUF", "dir": "qwen3.6-iq4", "gpu_gb": 22,
+    "repo": "unsloth/Qwen3.6-35B-A3B-MTP-GGUF", "dir": "qwen3.6-iq4", "gpu_gb": 22, "kv_kb": 21,
     "model": ["Qwen3.6-35B-A3B-UD-IQ4_XS.gguf"],
     "args": "--spec-type draft-mtp --spec-draft-n-max 1"
   },
@@ -10,14 +10,14 @@
     "args": ""
   },
   "qwen36": {
-    "repo": "ggml-org/Qwen3.6-35B-A3B-GGUF", "dir": "qwen3.6", "gpu_gb": 26,
+    "repo": "ggml-org/Qwen3.6-35B-A3B-GGUF", "dir": "qwen3.6", "gpu_gb": 26, "kv_kb": 21,
     "model": ["Qwen3.6-35B-A3B-Q4_K_M.gguf"],
     "draft": "mtp-Qwen3.6-35B-A3B-Q4_0.gguf",
     "mmproj": "mmproj-Qwen3.6-35B-A3B-Q8_0.gguf",
     "args": "--spec-type draft-mtp --spec-draft-n-max 1"
   },
   "gemma4": {
-    "repo": "ggml-org/gemma-4-26B-A4B-it-GGUF", "dir": "gemma4", "gpu_gb": 22,
+    "repo": "ggml-org/gemma-4-26B-A4B-it-GGUF", "dir": "gemma4", "gpu_gb": 22, "kv_kb": 21,
     "model": ["gemma-4-26B-A4B-it-Q4_0.gguf"],
     "draft": "mtp-gemma-4-26B-A4B-it-Q4_0.gguf",
     "mmproj": "mmproj-gemma-4-26B-A4B-it-Q8_0.gguf",

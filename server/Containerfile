@@ -25,7 +25,7 @@ RUN apt-get update -qq && apt-get install -qqy --no-install-recommends \
       ca-certificates python3-minimal libpython3-stdlib mesa-vulkan-drivers libvulkan1 libgomp1 libssl3t64 && rm -rf /var/lib/apt/lists/*
 COPY --from=swap /llama-swap /usr/local/bin/
 COPY --from=llama /opt/llama /opt/llama
-COPY server/models.py models.json /app/
+COPY server/models.py server/settings.py models.json /app/
 ENV MODELS=/models PRESETS=/app/models.json:/config/models.json LLAMA_SERVER=/opt/llama/llama-server LOAD_TIMES=/state/load-times.jsonl LD_LIBRARY_PATH=/opt/llama
 RUN llama-swap -version && /opt/llama/llama-server --version
 VOLUME /state

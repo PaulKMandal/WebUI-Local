@@ -3,8 +3,10 @@
 set -eu
 here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 usage() { cat <<END
-usage: webui-local [start|stop|status|logs|build|models|download NAME]
+usage: webui-local [open|install|uninstall|start|stop|status|logs|build|models|download NAME]
 
+  open       start if needed, and show the app in a window of its own
+  install    add WebUI-Local to the applications menu; uninstall removes it again
   start      start (default); builds the model server the first time
   models     list the models and whether they are downloaded
   download   fetch a model from Hugging Face and check it
@@ -15,7 +17,9 @@ Settings go in $conf/config, as NAME=value lines:
   WEB_PORT       Open WebUI                      ($WEB_PORT)
   SWAP_PORT      model server                    ($SWAP_PORT)
   GPU_GB         memory for models               (detected)
-  CTX            context size in tokens          ($CTX)
+  CTX            context size in tokens, up to 262144 for most models ($CTX)
+  EXTRA_TOOLS    yes: knowledge base and skill tools too ($EXTRA_TOOLS)
+  BROWSER_CMD    browser for the app window      (found automatically)
   IDLE_SECONDS   unload a model after            ($IDLE_SECONDS)
   SCAN           no: only models in models.json  ($SCAN)
   GPU            auto, nvidia or none            ($GPU)
@@ -28,6 +32,7 @@ conf=${WEBUI_LOCAL_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/webui-local}
 [ ! -f "$conf/config" ] || . "$conf/config"
 : "${MODELS:=${XDG_DATA_HOME:-$HOME/.local/share}/webui-local/models}" "${WEB_PORT:=8082}" "${SWAP_PORT:=9293}" \
   "${CTX:=32768}" "${IDLE_SECONDS:=900}" "${SCAN:=yes}" "${GPU:=auto}" "${GPU_GB:=}" "${LLAMA_ARGS:=}" "${DEFAULT_MODEL:=}" \
+  "${EXTRA_TOOLS:=no}" "${BROWSER_CMD:=}" \
   "${NAME:=webui-local}" "${IMAGE:=localhost/webui-local-models}" "${WEBUI_IMAGE:=ghcr.io/open-webui/open-webui:0.12.2-slim}"
 case ${1:-start} in help|-h|--help) usage; exit ;; esac
 
@@ -66,7 +71,7 @@ start() {
   esac
   # Both ports belong to this container; Open WebUI joins its network. Reachable from this computer only.
   "$ENGINE" run -d --name "$NAME-models" "$@" --init -p "127.0.0.1:$WEB_PORT:8080" -p "127.0.0.1:$SWAP_PORT:9293" \
-    -e CTX="$CTX" -e IDLE_SECONDS="$IDLE_SECONDS" -e SCAN="$SCAN" -e GPU_GB="$GPU_GB" -e LLAMA_ARGS="$LLAMA_ARGS" \
+    -e CTX="$CTX" -e EXTRA_TOOLS="$EXTRA_TOOLS" -e IDLE_SECONDS="$IDLE_SECONDS" -e SCAN="$SCAN" -e GPU_GB="$GPU_GB" -e LLAMA_ARGS="$LLAMA_ARGS" \
     -v "$MODELS:/models:ro" -v "$conf:/config:ro" -v "$NAME-state:/state" "$IMAGE" >/dev/null
   "$ENGINE" run -d --name "$NAME" --network "container:$NAME-models" --env-file "$here/webui.env" \
     -e OPENAI_API_BASE_URL=http://127.0.0.1:9293/v1 -e DEFAULT_MODELS="$DEFAULT_MODEL" \
@@ -82,11 +87,94 @@ start() {
     fi
     sleep 1
   done
+  "$ENGINE" exec "$NAME-models" python3 /app/settings.py http://127.0.0.1:8080 /state/applied.json ||
+    echo "Could not pass changed settings on to Open WebUI" >&2
   "$ENGINE" logs "$NAME-models" 2>&1 | grep -m1 ' models, ' || true
   echo "Ready: http://127.0.0.1:$WEB_PORT   (stop with: $0 stop)"
 }
 
+say() { echo "$1"; command -v notify-send >/dev/null && notify-send -a WebUI-Local -i "$here/desktop/webui-local.svg" WebUI-Local "$1" || true; }
+healthy() { curl -fs -m 2 "http://127.0.0.1:$WEB_PORT/health" >/dev/null 2>&1; }
+
+window() { # the app without tabs or address bar
+  url=http://127.0.0.1:$WEB_PORT/ browser=$BROWSER_CMD
+  profile=${XDG_DATA_HOME:-$HOME/.local/share}/webui-local
+  if [ -z "$browser" ]; then
+    for b in chromium chromium-browser google-chrome-stable google-chrome brave brave-browser microsoft-edge-stable vivaldi-stable \
+             firefox firefox-esr librewolf; do
+      if command -v "$b" >/dev/null; then browser=$b; break; fi
+    done
+  fi
+  if [ -z "$browser" ] && command -v flatpak >/dev/null; then
+    for b in org.chromium.Chromium com.google.Chrome com.brave.Browser com.microsoft.Edge; do
+      # A Flatpak browser may not use a profile folder of ours, so it opens the window in its own.
+      if flatpak info "$b" >/dev/null 2>&1; then exec flatpak run "$b" --app="$url"; fi
+    done
+  fi
+  case ${browser##*/} in
+    '') exec xdg-open "$url" ;;
+    *firefox*|*librewolf*)
+      profile=$profile/firefox; mkdir -p "$profile/chrome"
+      cp "$here/desktop/userChrome.css" "$profile/chrome/"
+      cat > "$profile/user.js" <<END
+user_pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);
+user_pref("browser.tabs.inTitlebar", 0);
+user_pref("browser.shell.checkDefaultBrowser", false);
+user_pref("browser.aboutwelcome.enabled", false);
+user_pref("browser.startup.homepage_override.mstone", "ignore");
+user_pref("datareporting.policy.dataSubmissionEnabled", false);
+user_pref("browser.startup.page", 0);
+END
+      exec "$browser" --profile "$profile" --name webui-local --class webui-local "$url" ;;
+    *) exec "$browser" --app="$url" --user-data-dir="$profile/chromium" --class=webui-local \
+         --no-first-run --no-default-browser-check ;;
+  esac
+}
+
+open_app() {
+  if ! healthy; then
+    if "$ENGINE" image inspect "$IMAGE" >/dev/null 2>&1; then say "Starting…"
+    else say "Building the model server. This happens once and can take 10 minutes or more."; fi
+    log=${TMPDIR:-/tmp}/webui-local-$(id -u).log
+    if ! ( start ) >"$log" 2>&1; then say "Could not start. Details: $log"; exit 1; fi
+  fi
+  window
+}
+
+install_app() {
+  need_image
+  apps=${XDG_DATA_HOME:-$HOME/.local/share}/applications; mkdir -p "$apps" "$HOME/.local/bin"
+  ln -sfn "$here/webui-local" "$HOME/.local/bin/webui-local"
+  cat > "$apps/webui-local.desktop" <<END
+[Desktop Entry]
+Type=Application
+Name=WebUI-Local
+Comment=Chat with AI models on this computer
+Exec="$here/webui-local" open
+Icon=$here/desktop/webui-local.svg
+Terminal=false
+Categories=Utility;
+StartupWMClass=webui-local
+Actions=stop;
+
+[Desktop Action stop]
+Name=Stop and free the memory
+Exec="$here/webui-local" stop
+END
+  update-desktop-database "$apps" 2>/dev/null || true
+  echo "WebUI-Local is in the applications menu. Keep this folder: $here"
+}
+
+uninstall_app() {
+  rm -f "${XDG_DATA_HOME:-$HOME/.local/share}/applications/webui-local.desktop"
+  [ "$(readlink "$HOME/.local/bin/webui-local")" != "$here/webui-local" ] || rm -f "$HOME/.local/bin/webui-local"
+  echo "Removed from the menu. Chats, models and settings are still there."
+}
+
 case ${1:-start} in
+  open) open_app ;;
+  install) install_app ;;
+  uninstall) uninstall_app ;;
   start) start ;;
   stop) stop ;;
   status) "$ENGINE" ps -a --filter "name=$NAME" ;;
