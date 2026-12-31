@@ -102,7 +102,7 @@ window() { # the app without tabs or address bar
   if [ -z "$browser" ]; then
     for b in chromium chromium-browser google-chrome-stable google-chrome brave brave-browser microsoft-edge-stable vivaldi-stable \
              firefox firefox-esr librewolf; do
-      if command -v "$b" >/dev/null; then browser=$b; break; fi
+      if command -v "$b" >/dev/null && "$b" --version >/dev/null 2>&1; then browser=$b; break; fi # installed and able to start
     done
   fi
   if [ -z "$browser" ] && command -v flatpak >/dev/null; then
