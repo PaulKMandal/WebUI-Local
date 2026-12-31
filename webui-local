@@ -1,0 +1,98 @@
+#!/bin/sh
+# Local agentic chat in containers. Needs only Podman or Docker.
+set -eu
+here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+usage() { cat <<END
+usage: webui-local [start|stop|status|logs|build|models|download NAME]
+
+  start      start (default); builds the model server the first time
+  models     list the models and whether they are downloaded
+  download   fetch a model from Hugging Face and check it
+
+Settings go in $conf/config, as NAME=value lines:
+  MODELS         folder with GGUF files          ($MODELS)
+  DEFAULT_MODEL  model for new chats
+  WEB_PORT       Open WebUI                      ($WEB_PORT)
+  SWAP_PORT      model server                    ($SWAP_PORT)
+  GPU_GB         memory for models               (detected)
+  CTX            context size in tokens          ($CTX)
+  IDLE_SECONDS   unload a model after            ($IDLE_SECONDS)
+  SCAN           no: only models in models.json  ($SCAN)
+  GPU            auto, nvidia or none            ($GPU)
+  LLAMA_ARGS     more llama-server options
+  ENGINE         podman or docker
+Your own models with tuned settings go in $conf/models.json, in the format of $here/models.json.
+END
+}
+conf=${WEBUI_LOCAL_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/webui-local}
+[ ! -f "$conf/config" ] || . "$conf/config"
+: "${MODELS:=${XDG_DATA_HOME:-$HOME/.local/share}/webui-local/models}" "${WEB_PORT:=8082}" "${SWAP_PORT:=9293}" \
+  "${CTX:=32768}" "${IDLE_SECONDS:=900}" "${SCAN:=yes}" "${GPU:=auto}" "${GPU_GB:=}" "${LLAMA_ARGS:=}" "${DEFAULT_MODEL:=}" \
+  "${NAME:=webui-local}" "${IMAGE:=localhost/webui-local-models}" "${WEBUI_IMAGE:=ghcr.io/open-webui/open-webui:0.12.2-slim}"
+case ${1:-start} in help|-h|--help) usage; exit ;; esac
+
+if [ -z "${ENGINE:-}" ]; then
+  if command -v podman >/dev/null; then ENGINE=podman
+  elif command -v docker >/dev/null; then ENGINE=docker
+  else echo "Install Podman first: sudo dnf install podman   or   sudo apt install podman" >&2; exit 1; fi
+fi
+"$ENGINE" info >/dev/null 2>&1 || { echo "$ENGINE is installed but does not work for this user; try: $ENGINE info" >&2; exit 1; }
+
+build() { "$ENGINE" build -t "$IMAGE" -f "$here/server/Containerfile" ${JOBS:+--build-arg JOBS="$JOBS"} "$here"; }
+need_image() { "$ENGINE" image inspect "$IMAGE" >/dev/null 2>&1 || { echo "Building the model server (once, takes a while)"; build; }; }
+stop() { # Open WebUI first: it uses the other container's network, and needs a moment to close its database
+  for c in "$NAME" "$NAME-models"; do
+    "$ENGINE" stop -t 20 "$c" >/dev/null 2>&1 || true
+    "$ENGINE" rm -f "$c" >/dev/null 2>&1 || true
+  done
+}
+# SELinux (Fedora, Rocky): label=disable lets a container read your folders and the GPU without relabelling them.
+tool() { # one-off run of models.py, as the current user
+  mkdir -p "$MODELS" "$conf"
+  user=; [ "$ENGINE" = podman ] || user="--user $(id -u):$(id -g)"
+  # shellcheck disable=SC2086
+  "$ENGINE" run --rm $user --security-opt label=disable -e SCAN="$SCAN" -v "$MODELS:/models" -v "$conf:/config:ro" \
+    "$IMAGE" python3 /app/models.py "$@"
+}
+
+start() {
+  need_image; mkdir -p "$MODELS" "$conf"; stop
+  set -- --security-opt label=disable
+  case $GPU in
+    nvidia) if [ "$ENGINE" = podman ]; then set -- "$@" --device nvidia.com/gpu=all; else set -- "$@" --gpus all; fi
+            set -- "$@" -e NVIDIA_DRIVER_CAPABILITIES=all ;;
+    auto) [ ! -d /dev/dri ] || set -- "$@" --device /dev/dri
+          [ "$ENGINE" != podman ] || [ "$(id -u)" = 0 ] || set -- "$@" --group-add keep-groups ;;
+  esac
+  # Both ports belong to this container; Open WebUI joins its network. Reachable from this computer only.
+  "$ENGINE" run -d --name "$NAME-models" "$@" --init -p "127.0.0.1:$WEB_PORT:8080" -p "127.0.0.1:$SWAP_PORT:9293" \
+    -e CTX="$CTX" -e IDLE_SECONDS="$IDLE_SECONDS" -e SCAN="$SCAN" -e GPU_GB="$GPU_GB" -e LLAMA_ARGS="$LLAMA_ARGS" \
+    -v "$MODELS:/models:ro" -v "$conf:/config:ro" -v "$NAME-state:/state" "$IMAGE" >/dev/null
+  "$ENGINE" run -d --name "$NAME" --network "container:$NAME-models" --env-file "$here/webui.env" \
+    -e OPENAI_API_BASE_URL=http://127.0.0.1:9293/v1 -e DEFAULT_MODELS="$DEFAULT_MODEL" \
+    -e CORS_ALLOW_ORIGIN="http://127.0.0.1:$WEB_PORT;http://localhost:$WEB_PORT" \
+    -e CONTEXT_COMPACTION_TOKEN_THRESHOLD=$((CTX * 3 / 4)) -e WEBUI_SECRET_KEY_FILE=/app/backend/data/.secret_key \
+    -e WEBUI_BANNERS="[{\"id\":\"links\",\"type\":\"info\",\"title\":\"\",\"dismissible\":true,\"timestamp\":0,\"content\":\"[Model load times](http://127.0.0.1:$SWAP_PORT/load-times) · [Unload models](http://127.0.0.1:$SWAP_PORT/unload)\"}]" \
+    -v "$NAME-data:/app/backend/data" "$WEBUI_IMAGE" >/dev/null
+  i=0
+  until curl -fs "http://127.0.0.1:$WEB_PORT/health" >/dev/null 2>&1; do
+    i=$((i + 1))
+    if [ $i -gt 180 ] || [ "$("$ENGINE" inspect -f '{{.State.Running}}' "$NAME")" != true ]; then
+      echo "Open WebUI did not start; see: $0 logs" >&2; exit 1
+    fi
+    sleep 1
+  done
+  "$ENGINE" logs "$NAME-models" 2>&1 | grep -m1 ' models, ' || true
+  echo "Ready: http://127.0.0.1:$WEB_PORT   (stop with: $0 stop)"
+}
+
+case ${1:-start} in
+  start) start ;;
+  stop) stop ;;
+  status) "$ENGINE" ps -a --filter "name=$NAME" ;;
+  logs) "$ENGINE" logs --tail 100 "$NAME-models"; "$ENGINE" logs --tail 100 "$NAME" ;;
+  build) build ;;
+  models) need_image; tool list ;;
+  download) [ -n "${2:-}" ] || { usage; exit 2; }; need_image; tool download "$2" ;;
+  *) usage; exit 2 ;;
+esac
