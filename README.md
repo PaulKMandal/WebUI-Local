@@ -35,7 +35,10 @@ Write them as `NAME=value` lines in `~/.config/webui-local/config`, then start a
 Your own models with tuned settings go in `~/.config/webui-local/models.json`, in the format of `models.json` here.
 
 ## Long documents and long chats
-Older messages are summarized when three quarters of the context is used. For more room, set for example `CTX=131072` and
+Older messages are summarized by themselves when 75% of the context is used. `COMPACT_AT=60` changes that, and
+`AUTOCOMPACT=no` turns it off. Type `/compact` in a chat to do it at once, and `/status` to see how full the context is.
+
+For more room, set for example `CTX=131072` and
 start again; most of these models go up to 262144 tokens. Qwen3.6 and Gemma 4 take about 0.7 GB more memory for every
 further 32K tokens. The real price is time: the model has to read everything once, and a laptop may need several minutes
 for a very long text. After that, only what is new is read.
@@ -52,7 +55,7 @@ It is the official Open WebUI image with other settings (`webui.env`):
 - "Loading X, usually about N s", then "Loaded X in N s" above a reply. The banner links to a page of load times and to "Unload models".
 - Reply speed and token counts with each reply.
 - Web search (DuckDuckGo) and Python in the browser are on in new chats; subagents are on, one at a time.
-- Old messages are summarized before the 32K context is full.
+- Old messages are summarized before the 32K context is full; see above.
 - Calendar and scheduled automations are off, because their tool descriptions take up context.
 - No terminal, no external tool servers, and no login: it can be reached from this computer only.
 - No automatic tags or follow-up suggestions, which would run the model again after each reply.

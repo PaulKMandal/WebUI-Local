@@ -29,7 +29,6 @@ WEBUI_BANNERS=$(printf '[{"id":"links","type":"info","title":"","dismissible":tr
   "[Model load times](http://127.0.0.1:$swap/load-times) · [Unload models](http://127.0.0.1:$swap/unload)")
 export WEBUI_SECRET_KEY WEBUI_BANNERS DATA_DIR="$data/webui" STATIC_DIR="$data/static" DEFAULT_MODELS="${DEFAULT_MODEL:-}"
 export OPENAI_API_BASE_URL="http://127.0.0.1:$swap/v1" CORS_ALLOW_ORIGIN="http://127.0.0.1:$port;http://localhost:$port"
-export CONTEXT_COMPACTION_TOKEN_THRESHOLD=$((CTX * 3 / 4))
 open-webui serve --host 127.0.0.1 --port "$port" > "$data/logs/open-webui.log" 2>&1 &
 for _ in $(seq 120); do curl -fs "http://127.0.0.1:$port/health" > /dev/null && break; sleep 1; done
 curl -fs "http://127.0.0.1:$port/health" > /dev/null || { echo "failed to start, see $data/logs" >&2; exit 1; }

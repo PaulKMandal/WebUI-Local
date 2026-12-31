@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """Passes changed settings on to Open WebUI, which stores its own copy at the first start and then ignores ours.
 
-    settings.py URL STATE_FILE       reads $CTX and $EXTRA_TOOLS
+    settings.py URL STATE_FILE       reads $CTX, $AUTOCOMPACT, $COMPACT_AT and $EXTRA_TOOLS
 Only a setting that changed since the last start is sent, so choices made in Open WebUI stay.
 """
 import json, os, sys, urllib.request
 
 url, state = sys.argv[1:3]
-wanted = {"threshold": int(os.environ.get("CTX") or 32768) * 3 // 4, "extra_tools": os.environ.get("EXTRA_TOOLS") == "yes"}
+get = lambda name, default: os.environ.get(name) or default
+# Off means a limit that is never reached: Open WebUI's own switch would take the /compact command away too.
+limit = 10**9 if get("AUTOCOMPACT", "yes") == "no" else int(get("CTX", 32768)) * int(get("COMPACT_AT", 75)) // 100
+wanted = {"threshold": limit, "extra_tools": os.environ.get("EXTRA_TOOLS") == "yes"}
 try:
     with open(state) as f:
         before = json.load(f)

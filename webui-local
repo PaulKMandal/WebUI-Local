@@ -18,6 +18,8 @@ Settings go in $conf/config, as NAME=value lines:
   SWAP_PORT      model server                    ($SWAP_PORT)
   GPU_GB         memory for models               (detected)
   CTX            context size in tokens, up to 262144 for most models ($CTX)
+  AUTOCOMPACT    no: never summarize old messages by itself; /compact in a chat still does ($AUTOCOMPACT)
+  COMPACT_AT     do that when this much of the context is used, in percent ($COMPACT_AT)
   EXTRA_TOOLS    yes: knowledge base and skill tools too ($EXTRA_TOOLS)
   BROWSER_CMD    browser for the app window      (found automatically)
   IDLE_SECONDS   unload a model after            ($IDLE_SECONDS)
@@ -32,7 +34,7 @@ conf=${WEBUI_LOCAL_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/webui-local}
 [ ! -f "$conf/config" ] || . "$conf/config"
 : "${MODELS:=${XDG_DATA_HOME:-$HOME/.local/share}/webui-local/models}" "${WEB_PORT:=8082}" "${SWAP_PORT:=9293}" \
   "${CTX:=32768}" "${IDLE_SECONDS:=900}" "${SCAN:=yes}" "${GPU:=auto}" "${GPU_GB:=}" "${LLAMA_ARGS:=}" "${DEFAULT_MODEL:=}" \
-  "${EXTRA_TOOLS:=no}" "${BROWSER_CMD:=}" \
+  "${EXTRA_TOOLS:=no}" "${AUTOCOMPACT:=yes}" "${COMPACT_AT:=75}" "${BROWSER_CMD:=}" \
   "${NAME:=webui-local}" "${IMAGE:=localhost/webui-local-models}" "${WEBUI_IMAGE:=ghcr.io/open-webui/open-webui:0.12.2-slim}"
 case ${1:-start} in help|-h|--help) usage; exit ;; esac
 
@@ -71,12 +73,12 @@ start() {
   esac
   # Both ports belong to this container; Open WebUI joins its network. Reachable from this computer only.
   "$ENGINE" run -d --name "$NAME-models" "$@" --init -p "127.0.0.1:$WEB_PORT:8080" -p "127.0.0.1:$SWAP_PORT:9293" \
-    -e CTX="$CTX" -e EXTRA_TOOLS="$EXTRA_TOOLS" -e IDLE_SECONDS="$IDLE_SECONDS" -e SCAN="$SCAN" -e GPU_GB="$GPU_GB" -e LLAMA_ARGS="$LLAMA_ARGS" \
+    -e CTX="$CTX" -e EXTRA_TOOLS="$EXTRA_TOOLS" -e AUTOCOMPACT="$AUTOCOMPACT" -e COMPACT_AT="$COMPACT_AT" -e IDLE_SECONDS="$IDLE_SECONDS" -e SCAN="$SCAN" -e GPU_GB="$GPU_GB" -e LLAMA_ARGS="$LLAMA_ARGS" \
     -v "$MODELS:/models:ro" -v "$conf:/config:ro" -v "$NAME-state:/state" "$IMAGE" >/dev/null
   "$ENGINE" run -d --name "$NAME" --network "container:$NAME-models" --env-file "$here/webui.env" \
     -e OPENAI_API_BASE_URL=http://127.0.0.1:9293/v1 -e DEFAULT_MODELS="$DEFAULT_MODEL" \
     -e CORS_ALLOW_ORIGIN="http://127.0.0.1:$WEB_PORT;http://localhost:$WEB_PORT" \
-    -e CONTEXT_COMPACTION_TOKEN_THRESHOLD=$((CTX * 3 / 4)) -e WEBUI_SECRET_KEY_FILE=/app/backend/data/.secret_key \
+    -e WEBUI_SECRET_KEY_FILE=/app/backend/data/.secret_key \
     -e WEBUI_BANNERS="[{\"id\":\"links\",\"type\":\"info\",\"title\":\"\",\"dismissible\":true,\"timestamp\":0,\"content\":\"[Model load times](http://127.0.0.1:$SWAP_PORT/load-times) · [Unload models](http://127.0.0.1:$SWAP_PORT/unload)\"}]" \
     -v "$NAME-data:/app/backend/data" "$WEBUI_IMAGE" >/dev/null
   i=0
