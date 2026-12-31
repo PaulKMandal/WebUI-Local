@@ -1,5 +1,20 @@
+diff --git a/ggml/src/ggml-vulkan/ggml-vulkan-types.h b/ggml/src/ggml-vulkan/ggml-vulkan-types.h
+index 06feadfe7..83019cdaf 100644
+--- a/ggml/src/ggml-vulkan/ggml-vulkan-types.h
++++ b/ggml/src/ggml-vulkan/ggml-vulkan-types.h
+@@ -1558,6 +1558,10 @@ struct ggml_backend_vk_context {
+     size_t prealloc_size_x, prealloc_size_y, prealloc_size_split_k, prealloc_size_add_rms_partials, prealloc_size_add_rms_partials_offset;
+     vk_buffer prealloc_x, prealloc_y, prealloc_split_k, prealloc_add_rms_partials, sync_staging;
+     vk::Fence fence, almost_ready_fence;
++    // GGML_VK_MAX_IN_FLIGHT: one fence per unfinished submission, used in turn
++    std::vector<vk::Fence> flight_fences;
++    std::vector<bool> flight_pending;
++    size_t flight_next {};
+     bool submit_pending {};
+     bool almost_ready_fence_pending {};
+     // Set before op_add and unset after op_rms_norm to indicate that the add should
 diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
-index 4dff192e0..8c708cef5 100644
+index 4dff192e0..7b4c22edb 100644
 --- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
 +++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
 @@ -11391,6 +11391,174 @@ static vk_fa_fp8_sel ggml_vk_fa_fp8_select(ggml_backend_vk_context * ctx, const
@@ -194,31 +209,58 @@ index 4dff192e0..8c708cef5 100644
      if (logit_softcap != 0) {
          scale /= logit_softcap;
      }
-@@ -19046,6 +19224,7 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
+@@ -17263,6 +17441,14 @@ void ggml_vk_cleanup(ggml_backend_vk_context * ctx) {
+     }
+     ctx->gc.events.clear();
+ 
++    for (size_t i = 0; i < ctx->flight_fences.size(); i++) {
++        if (ctx->flight_pending[i]) {
++            (void)ctx->device->device.waitForFences({ ctx->flight_fences[i] }, true, UINT64_MAX);
++        }
++        ctx->device->device.destroyFence(ctx->flight_fences[i]);
++    }
++    ctx->flight_fences.clear();
++    ctx->flight_pending.clear();
+     ctx->device->device.destroyFence(ctx->fence);
+     ctx->device->device.destroyFence(ctx->almost_ready_fence);
+ 
+@@ -19046,6 +19232,7 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
      uint64_t flops_per_submit = ctx->last_total_flops < 1'000'000'000ULL ? 0 :
          std::clamp(ctx->last_total_flops / 40u, std::min<uint64_t>(100'000'000ULL, flops_cap), flops_cap);
  
-+    int undrained_submits = 0;
++    std::chrono::steady_clock::duration waited{};
      auto const submit_after = [&](int start, int end) {
          if (ctx->device->serialize_submissions && !ctx->device->device_lost) {
              try {
-@@ -19068,6 +19247,20 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
+@@ -19068,6 +19255,32 @@ static ggml_status ggml_backend_vk_graph_compute(ggml_backend_t backend, ggml_cg
              ctx->device->diag_prev_start = start;
              ctx->device->diag_prev_end = end;
          }
 +        // Linux's i915 driver cancels work that has not finished 20 seconds after it was submitted, and reports success
-+        // (https://github.com/ggml-org/llama.cpp/issues/32370). GGML_VK_DRAIN_SUBMITS=N waits after every N submissions,
-+        // so that a graph can take longer than that. Use it with GGML_VK_DISABLE_ASYNC=1, which waits between graphs.
-+        static const int drain_submits = [] { const char * e = getenv("GGML_VK_DRAIN_SUBMITS"); return e ? atoi(e) : 0; }();
-+        if (drain_submits > 0 && !ctx->device->serialize_submissions && !ctx->device->device_lost && ctx->submit_pending &&
-+            ++undrained_submits >= drain_submits) {
-+            if (ctx->active_capture_graph) {
-+                ctx->active_capture_graph->disabled = true; // a replay would submit the whole graph at once
++        // (https://github.com/ggml-org/llama.cpp/issues/32370). GGML_VK_MAX_IN_FLIGHT=N keeps at most N submissions unfinished,
++        // so that a graph can take longer than that. With 2, the GPU always has the next one ready.
++        // Use it with GGML_VK_DISABLE_ASYNC=1, which waits between graphs.
++        static const size_t max_in_flight = [] { const char * e = getenv("GGML_VK_MAX_IN_FLIGHT"); return e ? std::max(atoi(e), 0) : 0; }();
++        if (max_in_flight > 0 && !ctx->device->serialize_submissions && !ctx->device->device_lost && ctx->submit_pending) {
++            while (ctx->flight_fences.size() < max_in_flight) {
++                ctx->flight_fences.push_back(ctx->device->device.createFence({}));
++                ctx->flight_pending.push_back(false);
 +            }
-+            ctx->device->compute_queue->handle->submit({}, ctx->fence);
-+            VK_CHECK(ctx->device->device.waitForFences({ ctx->fence }, true, UINT64_MAX), "drain waitForFences", ctx->device);
-+            ctx->device->device.resetFences({ ctx->fence });
-+            undrained_submits = 0;
++            ctx->device->compute_queue->handle->submit({}, ctx->flight_fences[ctx->flight_next]);
++            ctx->flight_pending[ctx->flight_next] = true;
++            ctx->flight_next = (ctx->flight_next + 1) % max_in_flight;
++            // the oldest one has to finish before the next submission
++            if (ctx->flight_pending[ctx->flight_next]) {
++                const vk::Fence oldest = ctx->flight_fences[ctx->flight_next];
++                const auto wait_start = std::chrono::steady_clock::now();
++                VK_CHECK(ctx->device->device.waitForFences({ oldest }, true, UINT64_MAX), "in-flight waitForFences", ctx->device);
++                ctx->device->device.resetFences({ oldest });
++                ctx->flight_pending[ctx->flight_next] = false;
++                waited += std::chrono::steady_clock::now() - wait_start;
++                if (ctx->active_capture_graph && waited > std::chrono::seconds(1)) {
++                    ctx->active_capture_graph->disabled = true; // a replay would submit the whole graph at once
++                }
++            }
 +        }
          first_node_in_batch = true;
          submitted_nodes = 0;
