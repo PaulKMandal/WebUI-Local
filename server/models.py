@@ -91,12 +91,24 @@ def gpu_gb():
     except (OSError, subprocess.TimeoutExpired):
         pass
     size = size if gpu else 0
-    limit = int(float(env("GPU_GB", "0"))) or max(1, int((size or ram / 2) * 0.88 / 1e9))
-    return limit, gpu
+    # Intel graphics do not tell; their driver lets them use three quarters of the computer's memory.
+    limit = int(float(env("GPU_GB", "0"))) or max(1, int((size or ram * 0.75) * 0.88 / 1e9))
+    return limit, gpu, bool(size)
+
+
+def cores():
+    """Processor cores without counting hyperthreads. llama.cpp would skip the small cores of Intel laptops."""
+    found = set()
+    for path in glob.glob("/sys/devices/system/cpu/cpu[0-9]*/topology/thread_siblings_list"):
+        with open(path) as f:
+            found.add(f.read())
+    return min(len(found) or 4, len(os.sched_getaffinity(0)))
 
 
 def config(out):
-    pool, gpu = gpu_gb()
+    pool, gpu, known = gpu_gb()
+    # Smaller steps on Intel graphics: they need less memory and cannot hit the driver's time limit.
+    common = ["-ub", env("UB", "2048" if known else "512")] + ([] if gpu else ["-t", str(cores())])
     ctx, models = env("CTX", "32768"), {}
     for name, p in available().items():
         model, draft, mmproj = paths(p)
@@ -107,7 +119,7 @@ def config(out):
         cmd += shlex.split(p.get("args", ""))
         # Too big for the GPU: leave -ngl out, and llama.cpp puts what fits there and the rest in normal memory.
         cmd += ["-ngl", "99"] if gpu and need <= pool else []
-        cmd += ["--fit", "on", "-fa", "on", "-ub", "2048", "-c", ctx, *shlex.split(env("LLAMA_ARGS", ""))]
+        cmd += ["--fit", "on", "-fa", "on", *common, "-c", ctx, *shlex.split(env("LLAMA_ARGS", ""))]
         models[name] = {"cmd": shlex.join(cmd) + " --host 127.0.0.1 --port ${PORT}",
                         "ttl": int(env("IDLE_SECONDS", "900")), "capacities": {"gpu_gb": min(need, pool)}}
     with open(out, "w") as f:
