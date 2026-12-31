@@ -21,8 +21,11 @@ RUN cmake -S /src -B /build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_
  && mkdir -p /opt/llama && cp -a /build/bin/. /opt/llama/
 
 FROM docker.io/library/debian:trixie-slim
-RUN apt-get update -qq && apt-get install -qqy --no-install-recommends \
-      ca-certificates python3-minimal libpython3-stdlib mesa-vulkan-drivers libvulkan1 libgomp1 libssl3t64 && rm -rf /var/lib/apt/lists/*
+# Mesa from backports: on Intel graphics, Mesa 25.0 offers only half of the computer's memory, 26.1 three quarters.
+RUN echo "deb http://deb.debian.org/debian trixie-backports main" > /etc/apt/sources.list.d/backports.list \
+ && apt-get update -qq && apt-get install -qqy --no-install-recommends \
+      ca-certificates python3-minimal libpython3-stdlib libvulkan1 libgomp1 libssl3t64 \
+ && apt-get install -qqy --no-install-recommends -t trixie-backports mesa-vulkan-drivers && rm -rf /var/lib/apt/lists/*
 COPY --from=swap /llama-swap /usr/local/bin/
 COPY --from=llama /opt/llama /opt/llama
 COPY server/models.py server/settings.py models.json /app/
