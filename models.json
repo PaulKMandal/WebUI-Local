@@ -2,7 +2,7 @@
   "qwen36-iq4": {
     "repo": "unsloth/Qwen3.6-35B-A3B-MTP-GGUF", "dir": "qwen3.6-iq4", "gpu_gb": 22, "kv_kb": 21,
     "model": ["Qwen3.6-35B-A3B-UD-IQ4_XS.gguf"],
-    "args": "--spec-type draft-mtp --spec-draft-n-max 1"
+    "args": "-fa on -ub 2048 --spec-type draft-mtp --spec-draft-n-max 2"
   },
   "lfm25": {
     "repo": "unsloth/LFM2.5-24B-A2B-GGUF", "dir": "lfm2.5", "gpu_gb": 18,

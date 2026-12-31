@@ -118,10 +118,10 @@ def config(out):
         cmd = [env("LLAMA_SERVER", "llama-server"), "--alias", name, "-m", model[0]]
         cmd += ["-md", draft] if draft else []
         cmd += ["--mmproj", mmproj] if mmproj else []
-        cmd += shlex.split(p.get("args", ""))
         # Too big for the GPU: leave -ngl out, and llama.cpp puts what fits there and the rest in normal memory.
         cmd += ["-ngl", "99"] if gpu and need <= pool else []
-        cmd += ["--fit", "on", *common, "-c", ctx, *shlex.split(env("LLAMA_ARGS", ""))]
+        # The settings of the model come after the general ones, and those of the user last: the last one counts.
+        cmd += ["--fit", "on", *common, "-c", ctx, *shlex.split(p.get("args", "")), *shlex.split(env("LLAMA_ARGS", ""))]
         models[name] = {"cmd": shlex.join(cmd) + " --host 127.0.0.1 --port ${PORT}",
                         "ttl": int(env("IDLE_SECONDS", "900")), "capacities": {"gpu_gb": min(need, pool)}}
     with open(out, "w") as f:
