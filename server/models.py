@@ -121,7 +121,7 @@ def config(out):
     common = ["-ub", env("UB", "2048" if known else "512"), "-fa", "off" if gpu and not known else "on"] + ([] if gpu else ["-t", str(cores())])
     # Intel's driver silently cancels work that is not finished 20 seconds after it was handed over, and the replies turn to
     # garbage. With patches/llama-intel-attention.patch, llama.cpp waits after every few pieces of work.
-    waits = ["GGML_VK_DISABLE_ASYNC=1", "GGML_VK_DRAIN_SUBMITS=" + env("DRAIN_SUBMITS", "8")] if gpu and intel() else []
+    waits = ["GGML_VK_DISABLE_ASYNC=1", "GGML_VK_DRAIN_SUBMITS=" + env("DRAIN_SUBMITS", "4")] if gpu and intel() else []
     ctx, models = env("CTX", "32768"), {}
     for name, p in available().items():
         model, draft, mmproj = paths(p)
