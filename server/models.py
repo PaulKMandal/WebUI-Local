@@ -108,7 +108,8 @@ def cores():
 def config(out):
     pool, gpu, known = gpu_gb()
     # Smaller steps on Intel graphics: they need less memory and cannot hit the driver's time limit.
-    common = ["-ub", env("UB", "2048" if known else "512")] + ([] if gpu else ["-t", str(cores())])
+    # Flash attention made an Iris Xe read prompts slower (260 instead of 360 tokens a second on an i5-1335U).
+    common = ["-ub", env("UB", "2048" if known else "512"), "-fa", "off" if gpu and not known else "on"] + ([] if gpu else ["-t", str(cores())])
     ctx, models = env("CTX", "32768"), {}
     for name, p in available().items():
         model, draft, mmproj = paths(p)
@@ -120,7 +121,7 @@ def config(out):
         cmd += shlex.split(p.get("args", ""))
         # Too big for the GPU: leave -ngl out, and llama.cpp puts what fits there and the rest in normal memory.
         cmd += ["-ngl", "99"] if gpu and need <= pool else []
-        cmd += ["--fit", "on", "-fa", "on", *common, "-c", ctx, *shlex.split(env("LLAMA_ARGS", ""))]
+        cmd += ["--fit", "on", *common, "-c", ctx, *shlex.split(env("LLAMA_ARGS", ""))]
         models[name] = {"cmd": shlex.join(cmd) + " --host 127.0.0.1 --port ${PORT}",
                         "ttl": int(env("IDLE_SECONDS", "900")), "capacities": {"gpu_gb": min(need, pool)}}
     with open(out, "w") as f:
