@@ -146,7 +146,9 @@ def download(name):
         if os.path.exists(path):
             print(file, "is already there")
             continue
-        url, part = f"https://huggingface.co/{p['repo']}/resolve/main/{file}", path + ".part"
+        # draft_repo and mmproj_repo name another place for that file.
+        repo = p.get("draft_repo" if path == extra[0] else "mmproj_repo" if path == extra[1] else "repo") or p["repo"]
+        url, part = f"https://huggingface.co/{repo}/resolve/main/{file}", path + ".part"
         os.makedirs(os.path.dirname(path), exist_ok=True)
 
         class Stay(urllib.request.HTTPRedirectHandler):  # the first answer carries the checksum
